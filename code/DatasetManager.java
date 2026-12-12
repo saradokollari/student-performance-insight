@@ -157,6 +157,38 @@ public class DatasetManager {
         if (predictedCategory == Category.HIGH) return List.of();
         return rank(records, profile, predictedCategory);
     }
+    
+    static List<Match> rank(List<StudentRecord> rows, Profile profile, Category predictedCategory) {
+        List<Match> matches = new ArrayList<>();
+        for (StudentRecord student : rows) {
+            if (student.observedCategory().ordinal() > predictedCategory.ordinal()) {
+                Profile other = student.profile();
+                matches.add(new Match(student, distance(profile, other), differences(profile, other)));
+            }
+        }
+        matches.sort(Comparator.comparingDouble(Match::distance)
+            .thenComparingInt(m -> m.student().studentId()));
+        return List.copyOf(matches.subList(0, Math.min(5, matches.size())));
+    }
+
+    private static double distance(Profile a, Profile b) {
+        double sum = Math.abs(a.studyHours() - b.studyHours()) / 7.5;
+        sum += Math.abs(a.attendancePercentage() - b.attendancePercentage()) / 100.0;
+        sum += Math.abs(a.age() - b.age()) / 5.0;
+        sum += mismatch(a.internetAccess(), b.internetAccess());
+        sum += mismatch(a.travelTime(), b.travelTime());
+        sum += mismatch(a.extraActivities(), b.extraActivities());
+        sum += mismatch(a.studyMethod(), b.studyMethod());
+        sum += mismatch(a.schoolType(), b.schoolType());
+        sum += mismatch(a.parentEducation(), b.parentEducation());
+        sum += mismatch(a.gender(), b.gender());
+        // Remove tiny floating-point differences before comparing tied distances.
+        return Math.round((sum / 10.0) * 1e12) / 1e12;
+    }
+
+    private static int mismatch(Object a, Object b) {
+        return Objects.equals(a, b) ? 0 : 1;
+    }
 
     private static String differences(Profile a, Profile b) {
         List<String> result = new ArrayList<>();

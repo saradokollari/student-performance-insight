@@ -1,6 +1,7 @@
 
 import java.io.Serializable;
-import java.util.Arrays;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Random;
 
@@ -14,32 +15,24 @@ public class DecisionTree implements Serializable {
     private boolean randomFeatures = false;
     private Random random = new Random(42);
 
-    // Random Forest can turn on random feature selection
+    // Random Forest uses random features when training
     public void enableRandomFeatures(long seed) {
         randomFeatures = true;
         random = new Random(seed);
     }
 
-    // Train using the team's TrainingExample records
+    // Train the tree using student examples
     public DecisionTree grow(List<TrainingExample> sample) {
 
         if (sample == null || sample.isEmpty()) {
             throw new IllegalArgumentException("Training data is empty");
         }
 
-        double[][] students = new double[sample.size()][];
-        Category[] grades = new Category[sample.size()];
-
-        for (int i = 0; i < sample.size(); i++) {
-            students[i] = sample.get(i).features();
-            grades[i] = sample.get(i).label();
-        }
-
-        root = build(students, grades, 0);
+        root = buildNode(sample, 0);
         return this;
     }
 
-    // Predict the student's category
+    // Predict a student's performance
     public Category predict(double[] features) {
 
         if (root == null) {
@@ -49,8 +42,20 @@ public class DecisionTree implements Serializable {
         return root.predict(features);
     }
 
-    // Gini tells us how mixed the categories are
-    private double gini(int[] counts, int total) {
+    // Count the LOW, MEDIUM, and HIGH students
+    private int[] countCategories(List<TrainingExample> rows) {
+
+        int[] counts = new int[3];
+
+        for (TrainingExample row : rows) {
+            counts[row.label().ordinal()]++;
+        }
+
+        return counts;
+    }
+
+    // Calculate how mixed the categories are
+    private double calculateGini(int[] counts, int total) {
 
         if (total == 0) return 0;
 
@@ -64,38 +69,7 @@ public class DecisionTree implements Serializable {
         return result;
     }
 
-    private double calculateGini(Category[] grades) {
-
-        int[] counts = new int[3];
-
-        for (Category grade : grades) {
-            counts[grade.ordinal()]++;
-        }
-
-        return gini(counts, grades.length);
-    }
-
-    // In a tie, use LOW before MEDIUM before HIGH
-    private Category mostCommon(Category[] grades) {
-
-        int[] counts = new int[3];
-
-        for (Category grade : grades) {
-            counts[grade.ordinal()]++;
-        }
-
-        int winner = 0;
-
-        for (int i = 1; i < counts.length; i++) {
-            if (counts[i] > counts[winner]) {
-                winner = i;
-            }
-        }
-
-        return Category.values()[winner];
-    }
-
-    // Indices follow the team's ten-feature order
+    // Check if a characteristic is categorical
     private boolean isCategorical(int feature) {
 
         return feature == 2 || feature == 3 ||
@@ -104,219 +78,203 @@ public class DecisionTree implements Serializable {
                feature == 9;
     }
 
-    // Decide which branch the student follows
-    private boolean goesLeft(double[] student, int feature,
-                             double threshold, boolean categorical) {
+    // Remember information about the best split
+    private static class Split {
 
-        if (categorical) {
-            return student[feature] == threshold;
+        int feature;
+        double threshold;
+        boolean categorical;
+
+        Split(int feature, double threshold, boolean categorical) {
+            this.feature = feature;
+            this.threshold = threshold;
+            this.categorical = categorical;
         }
-
-        return student[feature] <= threshold;
     }
 
-    // Build the tree automatically
-    private TreeNode build(double[][] students,
-                           Category[] grades, int depth) {
+    // Find the best way to divide the students
+    private Split selectBestSplit(List<TrainingExample> rows) {
 
-        Category prediction = mostCommon(grades);
+        int total = rows.size();
+        int[] allCounts = countCategories(rows);
 
-        // Stop if grades match or the tree is too deep
-        if (calculateGini(grades) == 0 ||
-            depth >= maxDepth || grades.length < 2) {
+        double bestScore = calculateGini(allCounts, total);
+        Split best = null;
 
-            return new TreeNode(prediction);
+        // Create a list of available characteristics
+        int featureCount = rows.get(0).features().length;
+
+        List<Integer> features = new ArrayList<>();
+
+        for (int i = 0; i < featureCount; i++) {
+            features.add(i);
         }
 
-        int total = grades.length;
-
-        int bestFeature = -1;
-        double bestThreshold = 0;
-        boolean bestCategorical = false;
-        double bestGini = calculateGini(grades);
-
-        // Choose random features for Random Forest trees
-        boolean[] chosen = new boolean[students[0].length];
-
+        // Randomly choose characteristics for Random Forest
         if (randomFeatures) {
-
-            int amount = Math.max(1,
-                (int) Math.sqrt(chosen.length));
-
-            int selected = 0;
-
-            while (selected < amount) {
-
-                int feature = random.nextInt(chosen.length);
-
-                if (!chosen[feature]) {
-                    chosen[feature] = true;
-                    selected++;
-                }
-            }
-
-        } else {
-            Arrays.fill(chosen, true);
+            Collections.shuffle(features, random);
         }
 
-        // Check each selected characteristic
-        for (int feature = 0; feature < chosen.length; feature++) {
+        int amount = randomFeatures
+            ? Math.max(1, (int) Math.sqrt(featureCount))
+            : featureCount;
 
-            if (!chosen[feature]) continue;
+        // Check the selected characteristics
+        for (int k = 0; k < amount; k++) {
 
-            double[][] sorted = new double[total][2];
+            int feature = features.get(k);
 
-            int[] leftCounts = new int[3];
-            int[] rightCounts = new int[3];
+            List<TrainingExample> sorted = new ArrayList<>(rows);
 
-            for (int i = 0; i < total; i++) {
-
-                sorted[i][0] = students[i][feature];
-                sorted[i][1] = grades[i].ordinal();
-
-                rightCounts[grades[i].ordinal()]++;
-            }
-
-            // Sort students by the current characteristic
-            Arrays.sort(sorted,
-                (a, b) -> Double.compare(a[0], b[0]));
+            sorted.sort((a, b) ->
+                Double.compare(a.feature(feature), b.feature(feature)));
 
             // Handle categorical characteristics
             if (isCategorical(feature)) {
 
-                for (int i = 0; i < total; i++) {
+                int start = 0;
 
-                    double value = sorted[i][0];
+                while (start < total) {
 
-                    // Skip categories already checked
-                    if (i > 0 && value == sorted[i - 1][0]) {
-                        continue;
+                    double value = sorted.get(start).feature(feature);
+                    int[] matches = new int[3];
+                    int end = start;
+
+                    // Count students with this category
+                    while (end < total &&
+                           sorted.get(end).feature(feature) == value) {
+
+                        matches[sorted.get(end).label().ordinal()]++;
+                        end++;
                     }
 
-                    int[] matches = new int[3];
-                    int[] others = new int[3];
+                    int matchSize = end - start;
 
-                    int matchSize = 0;
+                    if (matchSize < total) {
 
-                    for (int j = 0; j < total; j++) {
+                        int[] others = new int[3];
 
-                        int grade = (int) sorted[j][1];
+                        for (int c = 0; c < 3; c++) {
+                            others[c] = allCounts[c] - matches[c];
+                        }
 
-                        if (sorted[j][0] == value) {
-                            matches[grade]++;
-                            matchSize++;
-                        } else {
-                            others[grade]++;
+                        // Calculate weighted Gini
+                        double score = (
+                            matchSize * calculateGini(matches, matchSize)
+                            + (total - matchSize)
+                            * calculateGini(others, total - matchSize)
+                        ) / total;
+
+                        if (score < bestScore - 0.0000001) {
+
+                            bestScore = score;
+                            best = new Split(feature, value, true);
                         }
                     }
 
-                    if (matchSize == total) continue;
-
-                    // Calculate Gini for the category split
-                    double score = (
-                        matchSize * gini(matches, matchSize)
-                        + (total - matchSize)
-                        * gini(others, total - matchSize)
-                    ) / total;
-
-                    if (score < bestGini - 0.0000001) {
-
-                        bestGini = score;
-                        bestFeature = feature;
-                        bestThreshold = value;
-                        bestCategorical = true;
-                    }
+                    start = end;
                 }
 
             } else {
 
                 // Handle numerical characteristics
+                int[] leftCounts = new int[3];
+                int[] rightCounts = allCounts.clone();
+
                 for (int i = 0; i < total - 1; i++) {
 
-                    int grade = (int) sorted[i][1];
+                    int category = sorted.get(i).label().ordinal();
 
-                    leftCounts[grade]++;
-                    rightCounts[grade]--;
+                    leftCounts[category]++;
+                    rightCounts[category]--;
 
-                    if (sorted[i][0] == sorted[i + 1][0]) {
+                    double current = sorted.get(i).feature(feature);
+                    double next = sorted.get(i + 1).feature(feature);
+
+                    // Skip identical values
+                    if (current == next) {
                         continue;
                     }
 
                     int leftSize = i + 1;
                     int rightSize = total - leftSize;
 
+                    // Calculate weighted Gini
                     double score = (
-                        leftSize * gini(leftCounts, leftSize)
-                        + rightSize * gini(rightCounts, rightSize)
+                        leftSize * calculateGini(leftCounts, leftSize)
+                        + rightSize * calculateGini(rightCounts, rightSize)
                     ) / total;
 
-                    // Remember the best split
-                    if (score < bestGini - 0.0000001) {
+                    // Keep the best split
+                    if (score < bestScore - 0.0000001) {
 
-                        bestGini = score;
-                        bestFeature = feature;
+                        bestScore = score;
 
-                        bestThreshold =
-                            (sorted[i][0] + sorted[i + 1][0]) / 2;
-
-                        bestCategorical = false;
+                        best = new Split(
+                            feature,
+                            (current + next) / 2,
+                            false
+                        );
                     }
                 }
             }
         }
 
-        // Stop if no better split exists
-        if (bestFeature == -1) {
-            return new TreeNode(prediction);
+        return best;
+    }
+
+    // Build the Decision Tree recursively
+    private TreeNode buildNode(List<TrainingExample> rows, int depth) {
+
+        int[] counts = countCategories(rows);
+
+        // Stop if the categories match or tree is too deep
+        if (depth >= maxDepth || rows.size() < 2 ||
+            calculateGini(counts, rows.size()) == 0) {
+
+            return new TreeNode(counts);
         }
 
-        // Count students going left
-        int leftSize = 0;
+        // Find the best split for these students
+        Split split = selectBestSplit(rows);
 
-        for (double[] student : students) {
-
-            if (goesLeft(student, bestFeature,
-                         bestThreshold, bestCategorical)) {
-
-                leftSize++;
-            }
+        // Stop if no better split was found
+        if (split == null) {
+            return new TreeNode(counts);
         }
 
-        // Create the two groups
-        double[][] leftStudents = new double[leftSize][];
-        double[][] rightStudents = new double[total - leftSize][];
+        List<TrainingExample> left = new ArrayList<>();
+        List<TrainingExample> right = new ArrayList<>();
 
-        Category[] leftGrades = new Category[leftSize];
-        Category[] rightGrades = new Category[total - leftSize];
+        // Separate students into two groups
+        for (TrainingExample row : rows) {
 
-        int left = 0;
-        int right = 0;
+            double value = row.feature(split.feature);
 
-        // Separate the students into two groups
-        for (int i = 0; i < total; i++) {
+            boolean goLeft = split.categorical
+                ? value == split.threshold
+                : value <= split.threshold;
 
-            if (goesLeft(students[i], bestFeature,
-                         bestThreshold, bestCategorical)) {
-
-                leftStudents[left] = students[i];
-                leftGrades[left] = grades[i];
-                left++;
-
+            if (goLeft) {
+                left.add(row);
             } else {
-
-                rightStudents[right] = students[i];
-                rightGrades[right] = grades[i];
-                right++;
+                right.add(row);
             }
         }
 
-        // Build the left and right branches
+        // Stop if either group is empty
+        if (left.isEmpty() || right.isEmpty()) {
+            return new TreeNode(counts);
+        }
+
+        // Create the branches
         return new TreeNode(
-            bestFeature,
-            bestThreshold,
-            bestCategorical,
-            build(leftStudents, leftGrades, depth + 1),
-            build(rightStudents, rightGrades, depth + 1)
+            split.feature,
+            split.threshold,
+            split.categorical,
+            buildNode(left, depth + 1),
+            buildNode(right, depth + 1)
         );
     }
 }
+

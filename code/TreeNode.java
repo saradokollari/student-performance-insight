@@ -9,14 +9,21 @@ public class TreeNode implements Serializable {
     double threshold;
     boolean categorical;
 
-    Category prediction;
-
     TreeNode left;
     TreeNode right;
 
-    // Final prediction
+    // Counts of Low, Medium, and High students
+    int[] categoryCounts;
+
+    // Create a leaf node with category counts
+    public TreeNode(int[] counts) {
+        categoryCounts = counts.clone();
+    }
+
+    // Keep compatibility with our earlier code
     public TreeNode(Category prediction) {
-        this.prediction = prediction;
+        categoryCounts = new int[3];
+        categoryCounts[prediction.ordinal()] = 1;
     }
 
     // Create a decision node
@@ -31,18 +38,29 @@ public class TreeNode implements Serializable {
         this.right = right;
     }
 
-    // Check if this is a final prediction
+    // Check if this is a leaf node
     public boolean isLeaf() {
         return left == null && right == null;
     }
 
-    // Predict student performance
+    // Predict a student's category
     public Category predict(double[] features) {
 
         if (isLeaf()) {
-            return prediction;
+
+            // Find the category with the highest count
+            int winner = 0;
+
+            for (int i = 1; i < 3; i++) {
+                if (categoryCounts[i] > categoryCounts[winner]) {
+                    winner = i;
+                }
+            }
+
+            return Category.values()[winner];
         }
 
+        // Choose which branch to follow
         boolean goLeft;
 
         if (categorical) {
@@ -57,4 +75,6 @@ public class TreeNode implements Serializable {
             return right.predict(features);
         }
     }
+}
+
 }

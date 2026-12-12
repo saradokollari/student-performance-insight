@@ -1,114 +1,151 @@
 import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-import java.util.Set;
+import java.nio.file.*;
+import java.util.*;
 
 public class DatasetManager {
-    public List<StudentRecord> loadRecords(Path csvPath) throws IOException {
-        List<String> lines = Files.readAllLines(csvPath);
-        if (lines.isEmpty()) {
-            throw new IllegalArgumentException("The CSV file is empty.");
-        }
+    private static final List<String> REQUIRED = List.of(
+        "student_id","study_hours","attendance_percentage","internet_access","travel_time",
+        "extra_activities","study_method","age","school_type","parent_education","gender","final_grade");
+    private List<StudentRecord> records = List.of();
+    private List<TrainingExample> training = List.of();
+    private List<TrainingExample> test = List.of();
+    private PreprocessingRules rules;
+    private Random sampler;
 
-        String[] headers = lines.get(0).replaceFirst("^\uFEFF", "").split(",", -1);
-        Map<String, Integer> columns = new HashMap<>();
-        for (int index = 0; index < headers.length; index++) {
-            columns.put(headers[index].strip(), index);
-        }
-
-        String[] requiredColumns = {
-            "student_id", "study_hours", "attendance_percentage", "internet_access",
-            "travel_time", "extra_activities", "study_method", "age",
-            "school_type", "parent_education", "gender", "final_grade"
-        };
-        for (String name : requiredColumns) {
-            if (!columns.containsKey(name)) {
-                throw new IllegalArgumentException("Missing required column: " + name);
+    public List<StudentRecord> loadRecords(Path path) throws IOException {
+        var records = new ArrayList<StudentRecord>();
+        Set<String> seen = new HashSet<>();
+        try (var reader = Files.newBufferedReader(path)) {
+            String header = reader.readLine();
+            if (header == null) throw new IllegalArgumentException("Empty CSV");
+            List<String> names = fields(header.replace("\uFEFF",""));
+            for (String name : REQUIRED) {
+                if (!names.contains(name)) throw new IllegalArgumentException("Missing column: " + name);
+            }
+            int lineNumber = 1;
+            String line;
+            while ((line = reader.readLine()) != null) {
+                lineNumber++;
+                if (line.isBlank() || !seen.add(line)) continue;
+                var values = fields(line);
+                if (values.size() != names.size())
+                    throw new IllegalArgumentException("Wrong column count on line " + lineNumber);
+                Map<String,String> row = new HashMap<>();
+                for (int i = 0; i < names.size(); i++) row.put(names.get(i), values.get(i));
+                Category label = switch (row.get("final_grade")) {
+                    case "a","b" -> Category.HIGH;
+                    case "c","d" -> Category.MEDIUM;
+                    case "e","f" -> Category.LOW;
+                    default -> null;
+                };
+                if (label == null) continue;
+                int id = Integer.parseInt(row.get("student_id"));
+                records.add(new StudentRecord(id, profile(row), label));
             }
         }
-
-        List<StudentRecord> records = new ArrayList<>();
-        Set<String> seenRows = new LinkedHashSet<>();
-        for (int index = 1; index < lines.size(); index++) {
-            String line = lines.get(index);
-            if (line.isBlank() || !seenRows.add(line)) {
-                continue;
-            }
-
-            String[] row = line.split(",", -1);
-            if (row.length != headers.length) {
-                throw new IllegalArgumentException("Wrong column count on line " + (index + 1));
-            }
-
-            Category category = switch (value(row, columns, "final_grade")) {
-                case "a", "b" -> Category.HIGH;
-                case "c", "d" -> Category.MEDIUM;
-                case "e", "f" -> Category.LOW;
-                default -> null;
-            };
-            if (category == null) {
-                continue;
-            }
-
-            try {
-                Profile profile = new Profile(
-                    Double.parseDouble(value(row, columns, "study_hours")),
-                    Double.parseDouble(value(row, columns, "attendance_percentage")),
-                    parseYesNo(value(row, columns, "internet_access")),
-                    value(row, columns, "travel_time"),
-                    parseYesNo(value(row, columns, "extra_activities")),
-                    value(row, columns, "study_method"),
-                    Integer.parseInt(value(row, columns, "age")),
-                    value(row, columns, "school_type"),
-                    value(row, columns, "parent_education"),
-                    value(row, columns, "gender")
-                );
-                int studentId = Integer.parseInt(value(row, columns, "student_id"));
-                records.add(new StudentRecord(studentId, profile, category));
-            } catch (IllegalArgumentException error) {
-                throw new IllegalArgumentException(
-                    "Invalid data on CSV line " + (index + 1) + ": " + error.getMessage(),
-                    error
-                );
-            }
-        }
-
+        if (records.isEmpty()) throw new IllegalArgumentException("No usable training records");
         return List.copyOf(records);
     }
 
-    private static String value(String[] row, Map<String, Integer> columns, String column) {
-        return row[columns.get(column)].strip().toLowerCase(Locale.ROOT);
+    // The course CSV uses one line per record and no embedded commas.
+    private static List<String> fields(String line) {
+        return Arrays.stream(line.split(",", -1)).map(String::strip)
+            .map(value -> value.toLowerCase(Locale.ROOT)).toList();
     }
 
-    private static boolean parseYesNo(String value) {
+    private static Profile profile(Map<String,String> row) {
+        Double age = number(row.get("age"),14,19);
+        return new Profile(
+            number(row.get("study_hours"),0.5,8),
+            number(row.get("attendance_percentage"),0,100),
+            yesNo(row.get("internet_access")),
+            allowed(row.get("travel_time"), PreprocessingRules.TRAVEL),
+            yesNo(row.get("extra_activities")),
+            allowed(row.get("study_method"), PreprocessingRules.METHODS),
+            age != null && age == Math.rint(age) ? age.intValue() : null,
+            allowed(row.get("school_type"), PreprocessingRules.SCHOOLS),
+            allowed(row.get("parent_education"), PreprocessingRules.EDUCATION),
+            allowed(row.get("gender"), PreprocessingRules.GENDERS));
+    }
+
+    private static String allowed(String value, List<String> options) {
+        return options.contains(value) ? value : null;
+    }
+
+    private static Boolean yesNo(String value) {
         return switch (value) {
             case "yes" -> true;
             case "no" -> false;
-            default -> throw new IllegalArgumentException("Expected yes or no, got: " + value);
+            default -> null;
         };
     }
 
-    public static void main(String[] args) throws IOException {
-        DatasetManager manager = new DatasetManager();
-        List<StudentRecord> records = manager.loadRecords(
-            Path.of("data", "Student_Performance.csv")
-        );
+    private static Double number(String input, double min, double max) {
+        try {
+            double value = Double.parseDouble(input);
+            return value >= min && value <= max ? value : null;
+        } catch (NumberFormatException invalid) {
+            return null;
+        }
+    }
 
-        System.out.println("Student records loaded: " + records.size());
+    public void prepareDataset(Path path) throws IOException {
+        var rows = loadRecords(path);
+        var split = TrainingSplit.from(rows);
+        var fitted = PreprocessingRules.fit(split.training());
+        var preparedTrain = examples(split.training(), fitted);
+        var preparedTest = examples(split.test(), fitted);
+        records = rows.stream().map(fitted::fill).toList();
+        training = preparedTrain;
+        test = preparedTest;
+        rules = fitted;
+        sampler = new Random(42);
+    }
+
+    private static List<TrainingExample> examples(List<StudentRecord> rows, PreprocessingRules fitted) {
+        return rows.stream().map(fitted::fill)
+            .map(row -> new TrainingExample(fitted.encodeProfile(row.profile()), row.observedCategory()))
+            .toList();
+    }
+
+    public PreprocessingRules getPreprocessingRules() {
+        if (rules == null) throw new IllegalStateException("Call prepareDataset first");
+        return rules;
+    }
+
+    public double[] encodeProfile(Profile profile) {
+        return getPreprocessingRules().encodeProfile(profile);
+    }
+
+    public List<TrainingExample> getTestData() {
+        getPreprocessingRules();
+        return test;
+    }
+
+    public List<TrainingExample> bootstrapTrainingData() {
+        getPreprocessingRules();
+        return sample(training, sampler);
+    }
+
+    static List<TrainingExample> sample(List<TrainingExample> source, Random random) {
+        var sample = new ArrayList<TrainingExample>();
+        for (int i = 0; i < source.size(); i++) {
+            sample.add(source.get(random.nextInt(source.size())));
+        }
+        return List.copyOf(sample);
+    }
+
+    public static void main(String[] args) throws IOException {
+        var manager = new DatasetManager();
+        manager.prepareDataset(Path.of("data","Student_Performance.csv"));
+        System.out.println("Student records loaded: " + manager.records.size());
         for (Category category : Category.values()) {
-            long count = records.stream()
-                .filter(record -> record.observedCategory() == category)
-                .count();
-            System.out.println(category + ": " + count);
+            long count = manager.records.stream().filter(r -> r.observedCategory() == category).count();
+            long heldOut = manager.test.stream().filter(r -> r.label() == category).count();
+            System.out.println(category + ": " + count + " (test: " + heldOut + ")");
         }
-        if (!records.isEmpty()) {
-            System.out.println("First record: " + records.get(0));
-        }
+        System.out.println("Training records: " + manager.training.size());
+        System.out.println("Test records: " + manager.test.size());
+        System.out.println("Bootstrap sample: " + manager.bootstrapTrainingData().size());
     }
 }

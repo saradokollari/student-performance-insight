@@ -1,5 +1,1 @@
-public record StudentRecord(
-    int studentId,
-    Profile profile,
-    Category observedCategory
-) {}
+public record StudentRecord(int studentId, Profile profile, Category observedCategory) {}

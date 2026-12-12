@@ -1,13 +1,4 @@
-import java.io.IOException;
-import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.EnumMap;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.Random;
-import java.util.Set;
+import java.util.*;
 
 public record TrainingSplit(List<StudentRecord> training, List<StudentRecord> test) {
     public TrainingSplit {
@@ -15,63 +6,32 @@ public record TrainingSplit(List<StudentRecord> training, List<StudentRecord> te
         test = List.copyOf(test);
     }
 
-    public static TrainingSplit from(List<StudentRecord> records) {
-        Map<Category, List<StudentRecord>> groups = new EnumMap<>(Category.class);
-        for (Category category : Category.values()) {
-            groups.put(category, new ArrayList<>());
+    public static TrainingSplit from(List<StudentRecord> rows) {
+        var groups = new EnumMap<Category, List<StudentRecord>>(Category.class);
+        for (Category category : Category.values()) groups.put(category, new ArrayList<>());
+        Set<Integer> ids = new HashSet<>();
+        for (var row : rows) {
+            if (!ids.add(row.studentId()))
+                throw new IllegalArgumentException("Conflicting rows for ID " + row.studentId());
+            groups.get(row.observedCategory()).add(row);
         }
-
-        for (StudentRecord record : records) {
-            groups.get(record.observedCategory()).add(record);
-        }
-
+        var train = new ArrayList<StudentRecord>();
+        var test = new ArrayList<StudentRecord>();
         Random random = new Random(42);
-        List<StudentRecord> training = new ArrayList<>();
-        List<StudentRecord> test = new ArrayList<>();
-        int recordsSeen = 0;
-
-        for (List<StudentRecord> group : groups.values()) {
+        int seen = 0;
+        for (var group : groups.values()) {
             Collections.shuffle(group, random);
-
-            // Round the running total so the full test set is 20%.
-            int previousTestTarget = (int) Math.round(recordsSeen * 0.20);
-            recordsSeen += group.size();
-            int currentTestTarget = (int) Math.round(recordsSeen * 0.20);
-            int testCount = currentTestTarget - previousTestTarget;
-
-            test.addAll(group.subList(0, testCount));
-            training.addAll(group.subList(testCount, group.size()));
+            seen += group.size();
+            int count = (int) Math.round(seen * 0.20) - test.size();
+            test.addAll(group.subList(0, count));
+            train.addAll(group.subList(count, group.size()));
         }
-
-        Collections.shuffle(training, random);
+        Collections.shuffle(train, random);
         Collections.shuffle(test, random);
-        return new TrainingSplit(training, test);
+        return new TrainingSplit(train, test);
     }
 
-    public static void main(String[] args) throws IOException {
-        DatasetManager manager = new DatasetManager();
-        List<StudentRecord> records = manager.loadRecords(
-            Path.of("data", "Student_Performance.csv")
-        );
-        TrainingSplit split = TrainingSplit.from(records);
-
-        Set<Integer> trainingIds = new HashSet<>();
-        for (StudentRecord record : split.training()) {
-            trainingIds.add(record.studentId());
-        }
-        long overlap = split.test().stream()
-            .filter(record -> trainingIds.contains(record.studentId()))
-            .count();
-
-        System.out.println("Training records: " + split.training().size());
-        System.out.println("Test records: " + split.test().size());
-        System.out.println("Student IDs in both sets: " + overlap);
-
-        for (Category category : Category.values()) {
-            long testCount = split.test().stream()
-                .filter(record -> record.observedCategory() == category)
-                .count();
-            System.out.println("Test " + category + ": " + testCount);
-        }
+    public static void main(String[] args) throws Exception {
+        DatasetManager.main(args);
     }
 }

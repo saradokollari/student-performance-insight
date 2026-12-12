@@ -148,4 +148,31 @@ public class DatasetManager {
         System.out.println("Test records: " + manager.test.size());
         System.out.println("Bootstrap sample: " + manager.bootstrapTrainingData().size());
     }
+
+    public record Match(StudentRecord student, double distance, String differences) {}
+    // Null support means the group has no records. Values are percentages.
+    public record Pattern(String items, Double low, Double medium, Double high) {}
+
+    public List<Match> compareHigher(Profile profile, Category predictedCategory) {
+        if (predictedCategory == Category.HIGH) return List.of();
+        return rank(records, profile, predictedCategory);
+    }
+
+    static List<Match> rank(List<StudentRecord> rows, Profile profile, Category predictedCategory) {
+        // TODO: Filter strictly higher observed categories, rank by mean distance
+        // then ascending studentId. Return at most five matches. See TEAM.md.
+        throw new UnsupportedOperationException("Similarity ranking is pending.");
+    }
+
+    public List<Pattern> findPatterns(Profile profile, double minSupport) {
+        if (!(minSupport > 0 && minSupport <= 100))
+            throw new IllegalArgumentException("Enter a percentage above 0 and up to 100.");
+        return apriori(records, profile, minSupport);
+    }
+
+    static List<Pattern> apriori(List<StudentRecord> rows, Profile profile, double minSupport) {
+        // TODO: Generate and prune profile-matching candidates per category.
+        // Union qualifying sets and report support in every group.
+        throw new UnsupportedOperationException("Personalized Apriori is pending.");
+    }
 }

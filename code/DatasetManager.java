@@ -157,11 +157,60 @@ public class DatasetManager {
         if (predictedCategory == Category.HIGH) return List.of();
         return rank(records, profile, predictedCategory);
     }
-
+    
     static List<Match> rank(List<StudentRecord> rows, Profile profile, Category predictedCategory) {
-        // TODO: Filter strictly higher observed categories, rank by mean distance
-        // then ascending studentId. Return at most five matches. See TEAM.md.
-        throw new UnsupportedOperationException("Similarity ranking is pending.");
+        List<Match> matches = new ArrayList<>();
+        for (StudentRecord student : rows) {
+            if (student.observedCategory().ordinal() > predictedCategory.ordinal()) {
+                Profile other = student.profile();
+                matches.add(new Match(student, distance(profile, other), differences(profile, other)));
+            }
+        }
+        matches.sort(Comparator.comparingDouble(Match::distance)
+            .thenComparingInt(m -> m.student().studentId()));
+        return List.copyOf(matches.subList(0, Math.min(5, matches.size())));
+    }
+
+    private static double distance(Profile a, Profile b) {
+        double sum = Math.abs(a.studyHours() - b.studyHours()) / 7.5;
+        sum += Math.abs(a.attendancePercentage() - b.attendancePercentage()) / 100.0;
+        sum += Math.abs(a.age() - b.age()) / 5.0;
+        sum += mismatch(a.internetAccess(), b.internetAccess());
+        sum += mismatch(a.travelTime(), b.travelTime());
+        sum += mismatch(a.extraActivities(), b.extraActivities());
+        sum += mismatch(a.studyMethod(), b.studyMethod());
+        sum += mismatch(a.schoolType(), b.schoolType());
+        sum += mismatch(a.parentEducation(), b.parentEducation());
+        sum += mismatch(a.gender(), b.gender());
+        // Remove tiny floating-point differences before comparing tied distances.
+        return Math.round((sum / 10.0) * 1e12) / 1e12;
+    }
+
+    private static int mismatch(Object a, Object b) {
+        return Objects.equals(a, b) ? 0 : 1;
+    }
+
+    private static String differences(Profile a, Profile b) {
+        List<String> result = new ArrayList<>();
+        addDifference(result, "Study hours", a.studyHours(), b.studyHours());
+        addDifference(result, "Attendance", a.attendancePercentage(), b.attendancePercentage());
+        addDifference(result, "Internet access", yesNoText(a.internetAccess()), yesNoText(b.internetAccess()));
+        addDifference(result, "Travel time", a.travelTime(), b.travelTime());
+        addDifference(result, "Extra activities", yesNoText(a.extraActivities()), yesNoText(b.extraActivities()));
+        addDifference(result, "Study method", a.studyMethod(), b.studyMethod());
+        addDifference(result, "Age", a.age(), b.age());
+        addDifference(result, "School type", a.schoolType(), b.schoolType());
+        addDifference(result, "Parent education", a.parentEducation(), b.parentEducation());
+        addDifference(result, "Gender", a.gender(), b.gender());
+        return result.isEmpty() ? "No differences" : String.join("; ", result);
+    }
+
+    private static void addDifference(List<String> result, String field, Object a, Object b) {
+        if (!Objects.equals(a, b)) result.add(field + ": " + a + " -> " + b);
+    }
+
+    private static String yesNoText(boolean value) {
+        return value ? "yes" : "no";
     }
 
     public List<Pattern> findPatterns(Profile profile, double minSupport) {
@@ -171,8 +220,93 @@ public class DatasetManager {
     }
 
     static List<Pattern> apriori(List<StudentRecord> rows, Profile profile, double minSupport) {
-        // TODO: Generate and prune profile-matching candidates per category.
-        // Union qualifying sets and report support in every group.
-        throw new UnsupportedOperationException("Personalized Apriori is pending.");
+        if (!(minSupport > 0 && minSupport <= 100))
+            throw new IllegalArgumentException("Enter a percentage above 0 and up to 100.");
+
+        Map<Category, List<Set<String>>> groups = new EnumMap<>(Category.class);
+        for (Category category : Category.values()) groups.put(category, new ArrayList<>());
+        for (StudentRecord student : rows)
+            groups.get(student.observedCategory()).add(toItems(student.profile()));
+
+        Set<String> userItems = toItems(profile);
+        Set<Set<String>> qualifying = new LinkedHashSet<>();
+        for (Category category : Category.values()) {
+            List<Set<String>> group = groups.get(category);
+            if (!group.isEmpty()) qualifying.addAll(frequentPatterns(userItems, group, minSupport));
+        }
+
+        // Sort by combination size, then alphabetically for consistent results.
+        List<Set<String>> ordered = new ArrayList<>(qualifying);
+        ordered.sort(Comparator.comparingInt((Set<String> items) -> items.size())
+            .thenComparing(items -> String.join(", ", items)));
+        List<Pattern> result = new ArrayList<>();
+        for (Set<String> items : ordered) {
+            result.add(new Pattern(String.join(", ", items),
+                support(items, groups.get(Category.LOW)),
+                support(items, groups.get(Category.MEDIUM)),
+                support(items, groups.get(Category.HIGH))));
+        }
+        return result;
+    }
+
+    private static Set<Set<String>> frequentPatterns(Set<String> userItems,
+            List<Set<String>> group, double minSupport) {
+        Set<Set<String>> frequent = new LinkedHashSet<>();
+        Set<Set<String>> result = new LinkedHashSet<>();
+        // Start with frequent single items that match the user's profile.
+        for (String item : userItems) {
+            Set<String> single = Set.of(item);
+            if (support(single, group) >= minSupport) frequent.add(single);
+        }
+        while (!frequent.isEmpty()) {
+            Set<Set<String>> candidates = new LinkedHashSet<>();
+            for (Set<String> items : frequent) {
+                for (String item : userItems) {
+                    if (items.contains(item)) continue;
+                    Set<String> candidate = new TreeSet<>(items);
+                    candidate.add(item);
+                    // Apriori: a candidate is possible only if every smaller subset is frequent.
+                    if (allSubsetsFrequent(candidate, frequent)) candidates.add(candidate);
+                }
+            }
+            Set<Set<String>> next = new LinkedHashSet<>();
+            for (Set<String> candidate : candidates) {
+                if (support(candidate, group) >= minSupport) next.add(candidate);
+            }
+            result.addAll(next); // Single items are not returned as patterns.
+            frequent = next;
+        }
+        return result;
+    }
+
+    private static boolean allSubsetsFrequent(Set<String> candidate, Set<Set<String>> frequent) {
+        for (String item : candidate) {
+            Set<String> subset = new TreeSet<>(candidate);
+            subset.remove(item);
+            if (!frequent.contains(subset)) return false;
+        }
+        return true;
+    }
+
+    private static Double support(Set<String> items, List<Set<String>> group) {
+        if (group.isEmpty()) return null;
+        int count = 0;
+        for (Set<String> row : group) {
+            if (row.containsAll(items)) count++;
+        }
+        return 100.0 * count / group.size();
+    }
+
+    // Equality at a bin boundary belongs to the upper bin.
+    static Set<String> toItems(Profile p) {
+        String hours = p.studyHours() < 3 ? "Low" : p.studyHours() < 6 ? "Medium" : "High";
+        String attendance = p.attendancePercentage() < 60 ? "Low" :
+            p.attendancePercentage() < 80 ? "Medium" : "High";
+        return new TreeSet<>(List.of(
+            "Hours=" + hours, "Attendance=" + attendance,
+            "Internet=" + yesNoText(p.internetAccess()), "Travel=" + p.travelTime(),
+            "Activities=" + yesNoText(p.extraActivities()), "Method=" + p.studyMethod(),
+            "Age=" + p.age(), "School=" + p.schoolType(),
+            "Parent=" + p.parentEducation(), "Gender=" + p.gender()));
     }
 }

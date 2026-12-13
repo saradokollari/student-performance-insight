@@ -66,10 +66,14 @@ public class UserInterface {
         compare.setEnabled(false);
         search.setEnabled(false);
         table.setModel(new DefaultTableModel());
+        compare.setSelected(false);
+        search.setSelected(false);
         message.setText(" ");
     }
 
     private void action(Runnable task) {
+        compare.setSelected(false);
+        search.setSelected(false);
         message.setText(" ");
         table.setModel(new DefaultTableModel());
         try {
@@ -141,20 +145,25 @@ public class UserInterface {
             public void paint(Graphics g,JComponent c) {
                 var a=(Graphics2D)g.create();
                 a.setRenderingHint(RenderingHints.KEY_ANTIALIASING,RenderingHints.VALUE_ANTIALIAS_ON);
-                Color fill = primary ? PEACH : FIELD;
+                boolean active = primary || b.isSelected();
+                Color fill = active ? PEACH : FIELD;
                 if (b.getModel().isPressed()) fill=fill.darker();
-                else if (b.getModel().isRollover()) fill=primary ? new Color(0xffd1a8) : new Color(0x485982);
+                else if (b.getModel().isRollover()) fill=active ? new Color(0xffd1a8) : new Color(0x485982);
                 a.setColor(b.isEnabled()?fill:new Color(0x2a3452));
                 a.fillRoundRect(0,0,c.getWidth(),c.getHeight(),16,16);
+                if (!active && b.isEnabled()) {
+                    a.setColor(PEACH);
+                    a.drawRoundRect(0,0,c.getWidth()-1,c.getHeight()-1,16,16);
+                }
                 if (b.hasFocus()) {
-                    a.setColor(primary ? NIGHT : PEACH);
+                    a.setColor(active ? NIGHT : PEACH);
                     a.drawRoundRect(3,3,c.getWidth()-7,c.getHeight()-7,12,12);
                 }
                 super.paint(a,c);
                 a.dispose();
             }
             protected void paintText(Graphics g, AbstractButton item, Rectangle rect,String s) {
-                g.setColor(item.isEnabled()?item.getForeground():new Color(0xa6b2cf));
+                g.setColor(item.isEnabled()?(item.isSelected()?NIGHT:item.getForeground()):new Color(0xa6b2cf));
                 g.drawString(s,rect.x,rect.y+g.getFontMetrics().getAscent());
             }
         });
@@ -372,7 +381,24 @@ public class UserInterface {
             return l;
         });
         table.setDefaultRenderer(Object.class,(t,v,s,f,r,c)->{
-            var cell=new JTextArea(String.valueOf(v).replace(" -> "," → "));
+            String value=String.valueOf(v).replace(" -> "," → ");
+            if (t.convertColumnIndexToModel(c)==3 && value.contains(" → ")) {
+                var pane=new JTextPane();
+                pane.setEditable(false);
+                pane.setFont(t.getFont());
+                pane.setForeground(TEXT);
+                pane.setBackground(s?t.getSelectionBackground():r%2==0?FIELD:new Color(0x283353));
+                pane.setText(value);
+                var gold=new javax.swing.text.SimpleAttributeSet();
+                javax.swing.text.StyleConstants.setForeground(gold,PEACH);
+                javax.swing.text.StyleConstants.setBold(gold,true);
+                var match=java.util.regex.Pattern.compile(": ([^;]+?) → ").matcher(value);
+                while(match.find()) pane.getStyledDocument().setCharacterAttributes(
+                    match.start(1),match.end(1)-match.start(1),gold,false);
+                inset(pane,7,8);
+                return pane;
+            }
+            var cell=new JTextArea(value);
             cell.setFont(t.getFont());
             cell.setLineWrap(true);
             cell.setWrapStyleWord(true);
@@ -488,10 +514,12 @@ public class UserInterface {
     private void showRows(DefaultTableModel model, int wide, String empty) {
         table.setModel(model);
         boolean comparisons=wide==3;
+        compare.setSelected(comparisons);
+        search.setSelected(!comparisons);
         summary.setVisible(true);
         section.setText(comparisons ? "Similar students" : "Matching patterns");
         message.setText(model.getRowCount()==0 ? empty : comparisons ?
-            "Smaller distances indicate a closer match to your profile." :
+            "Your values appear first in gold. Smaller distances mean closer matches." :
             "Each percentage is the share of that group matching the entire combination.");
         pages.show(content,"rows");
         scroll.getViewport().setViewPosition(new Point());

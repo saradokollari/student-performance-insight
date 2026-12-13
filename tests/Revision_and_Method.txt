@@ -1,0 +1,4 @@
+Repository archive revision: 70d12e3cba7c2fe2fb89d8db67b8028fbdfe39fd
+Java 21.0.12.1, Linux virtual display (Xvfb).
+The timing runner was updated to recognize the redesigned interface’s normal successful-result messages. Production code unchanged.
+Controlled prediction fixtures are used where specified. NFR-1 timing uses the real loaded model, measuring button action and synchronous painting; deferred display events may occur afterward. Usability requires human participants.

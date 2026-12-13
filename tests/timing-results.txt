@@ -1,0 +1,40 @@
+  Actual accuracy: 2416/3000 = 80.53%
+ST-01 real training PASS
+ST-02 missing grade PASS
+ST-03 cleaning PASS
+ST-04 controlled predictions PASS
+ST-05 invalid fields PASS
+ST-06 unavailable predictor PASS
+ST-07 comparison categories PASS
+ST-08 ties and empty PASS
+ST-09 support thresholds PASS
+ST-10 empty group PASS
+ST-11 invalid support and no patterns PASS
+ST-12 unusable data PASS
+ST-13 real reload PASS
+ST-14 four added predictors PASS
+ST-15 current profile PASS
+ST-16 exact patterns PASS
+System scenarios: 16 passed, 0 failed, 0 blocked (controlled prediction where specified).
+trial,prediction_seconds,comparison_seconds,patterns_seconds
+1,0.123453,0.088622,0.414870
+2,0.032549,0.095849,0.657124
+3,0.053876,0.178083,0.334894
+4,0.048186,0.228890,0.501341
+5,0.021649,0.072538,0.356319
+6,0.016632,0.084136,0.608977
+7,0.019232,0.080885,0.464035
+8,0.045388,0.098224,0.789678
+9,0.080979,0.061191,0.521769
+10,0.030484,0.035640,0.752708
+11,0.022501,0.041466,0.580680
+12,0.036428,0.086916,0.392278
+13,0.038409,0.074172,0.417779
+14,0.033733,0.081653,0.403903
+15,0.012742,0.050681,0.487924
+16,0.016153,0.032178,0.311001
+17,0.031642,0.119624,0.615850
+18,0.034423,0.087313,0.733976
+19,0.039091,0.066358,0.327011
+20,0.033385,0.078304,0.510745
+NFR-1 synchronous GUI measurement: 60/60 within 3 seconds.
